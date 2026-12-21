@@ -161,10 +161,24 @@ def headless() -> int:
         return 1
 
 
+def tls_check() -> int:
+    """Can this copy of the app verify Garmin's server? Says only yes or no."""
+    try:
+        garmin.tls_check()
+        print("tls ok")
+        return 0
+    except Exception as e:
+        print(f"tls failed: {type(e).__name__}")
+        return 1
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="Training Export")
     ap.add_argument("--refresh", action="store_true", help="one refresh without a window")
+    ap.add_argument("--tls-check", action="store_true", help=argparse.SUPPRESS)   # the Mac build's check
     args = ap.parse_args(argv)
+    if args.tls_check:
+        return tls_check()
     if args.refresh:
         return headless()
     import webview

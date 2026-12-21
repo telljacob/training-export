@@ -46,6 +46,9 @@ jobs:
           python -m PyInstaller --noconfirm --clean --onedir --windowed --name "Training Export" \
             --osx-bundle-identifier local.training-export \
             --add-data "training_export/ui:training_export/ui" --collect-submodules keyring run.py
+          # v1.1.0 reached an athlete whose Mac had no certificate list where the app looked, so it could not verify
+          # Garmin's server. The finished app must manage with every list of its own taken away.
+          SSL_CERT_FILE=/nonexistent SSL_CERT_DIR=/nonexistent "dist/Training Export.app/Contents/MacOS/Training Export" --tls-check
           ditto -c -k --sequesterRsrc --keepParent "dist/Training Export.app" "${{ matrix.file }}"
 
       - uses: actions/upload-artifact@v4

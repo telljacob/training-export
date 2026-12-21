@@ -1,5 +1,6 @@
 import base64
 import json
+import ssl
 import time
 
 import pytest
@@ -86,3 +87,44 @@ def test_repr_never_shows_secrets():
 def test_empty_key_is_refused():
     with pytest.raises(garmin.KeyRejected):
         garmin.Client("  ")
+
+
+# -- certificates: a built Mac app has no list of its own (v1.1.0 could not verify Garmin's server) ----------------------
+def _empty_context(monkeypatch):
+    monkeypatch.setattr(garmin.ssl, "create_default_context", lambda: ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
+
+
+def _ca_file(tmp_path):
+    """A real certificate list for the test, taken from this computer's own."""
+    certs = ssl.create_default_context().get_ca_certs(binary_form=True)
+    if not certs:
+        pytest.skip("this computer has no loaded certificate authorities to borrow")
+    f = tmp_path / "cert.pem"
+    f.write_text("".join(ssl.DER_cert_to_PEM_cert(c) for c in certs[:5]), encoding="ascii")
+    return str(f)
+
+
+def test_tls_context_always_verifies():
+    ctx = garmin.tls_context()
+    assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
+
+
+def test_a_mac_app_with_no_certificate_list_uses_the_macs_own(monkeypatch, tmp_path):
+    ca = _ca_file(tmp_path)              # before the context is emptied: it borrows from the real one
+    _empty_context(monkeypatch)
+    ctx = garmin.tls_context(platform="darwin", ca_file=ca)
+    assert ctx.cert_store_stats()["x509_ca"] > 0
+    assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
+
+
+def test_a_mac_with_no_list_anywhere_still_verifies_and_so_fails_closed(monkeypatch, tmp_path):
+    _empty_context(monkeypatch)
+    ctx = garmin.tls_context(platform="darwin", ca_file=str(tmp_path / "missing.pem"))
+    assert ctx.cert_store_stats()["x509_ca"] == 0 and ctx.verify_mode == ssl.CERT_REQUIRED
+
+
+def test_other_systems_keep_their_own_list_only(monkeypatch, tmp_path):
+    ca = _ca_file(tmp_path)              # before the context is emptied: it borrows from the real one
+    _empty_context(monkeypatch)
+    ctx = garmin.tls_context(platform="win32", ca_file=ca)
+    assert ctx.cert_store_stats()["x509_ca"] == 0

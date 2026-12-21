@@ -12,7 +12,11 @@ import base64
 import http.client
 import io
 import json
+import os
 import re
+import socket
+import ssl
+import sys
 import time
 import zipfile
 from datetime import date
@@ -24,6 +28,7 @@ TIMEOUT = 60
 PAGE = 100
 RETRY_MAX_S = 120          # the longest 429 wait waited out; longer stops the run (the next refresh carries on)
 TRIES = 6
+MAC_CA_FILE = "/etc/ssl/cert.pem"   # the list of trusted certificate authorities that every Mac carries
 
 
 class GarminError(RuntimeError):
@@ -57,6 +62,27 @@ def jwt_exp(tok: str) -> float:
         return time.time() + 3600
 
 
+def tls_context(platform: str = None, ca_file: str = MAC_CA_FILE) -> ssl.SSLContext:
+    """The usual verifying context, with the Mac's own certificate list when the app has none of its own.
+
+    The Mac download is built on GitHub's machine, and its OpenSSL looks for the list where that machine kept it. On
+    an athlete's Mac that place doesn't exist, so no authority was trusted and every call to Garmin failed with
+    SSLCertVerificationError (v1.1.0, 2026-12-21). Verification is never switched off: with no list anywhere, the
+    call still fails."""
+    ctx = ssl.create_default_context()
+    if (platform or sys.platform) == "darwin" and not ctx.cert_store_stats()["x509_ca"] and os.path.isfile(ca_file):
+        ctx.load_verify_locations(cafile=ca_file)
+    return ctx
+
+
+def tls_check() -> None:
+    """One verified handshake with Garmin: no key, no request. The Mac build runs it on the finished app with every
+    certificate list of its own taken away, so a download that can't verify Garmin's server is never published."""
+    with socket.create_connection((HOST, 443), timeout=TIMEOUT) as raw:
+        with tls_context().wrap_socket(raw, server_hostname=HOST):
+            pass
+
+
 class Client:
     """One run's connection: swaps the key for a token once, then GETs with it."""
 
@@ -66,7 +92,8 @@ class Client:
         self._key = key.strip()
         self._token = None
         self._expires = 0.0
-        self._connect = connect or (lambda: http.client.HTTPSConnection(HOST, timeout=TIMEOUT))
+        ctx = None if connect else tls_context()
+        self._connect = connect or (lambda: http.client.HTTPSConnection(HOST, timeout=TIMEOUT, context=ctx))
         self._sleep = sleep or time.sleep
         self.requests = 0
 
